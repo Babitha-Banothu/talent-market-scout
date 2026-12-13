@@ -1,0 +1,12 @@
+
+langgraph
+langchain
+langchain-google-genai
+langchain-anthropic
+langchain-openai
+pydantic>=2.0
+python-dotenv
+httpx
+tenacity
+pytest
+streamlit

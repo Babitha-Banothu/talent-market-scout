@@ -1,0 +1,40 @@
+{
+  "summary": "No matching public postings were found in the configured employer boards. The available evidence is insufficient for a market-level conclusion.",
+  "insights": [],
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": {
+      "low": null,
+      "high": null,
+      "currency": "Not disclosed",
+      "period": "annual"
+    },
+    "lead_skills": []
+  },
+  "outlook": {
+    "rating": "Insufficient evidence",
+    "reason": "Observed public postings do not support a conclusion about overall market hiring outlook."
+  },
+  "run_notes": {
+    "questions_asked": [],
+    "answers_given": [],
+    "postings_analysed": 0,
+    "raw_records_fetched": 7896,
+    "unique_postings": 0,
+    "relevant_postings": 0,
+    "retries": 2,
+    "assumptions": [
+      "Coverage is limited to the configured Greenhouse and Lever employer boards.",
+      "Missing, incompatible, or unverifiable salary data was excluded.",
+      "Salary statistics use salary-range midpoints, annualized and grouped by currency without conversion."
+    ],
+    "data_sources": [
+      "Greenhouse:airbnb",
+      "Greenhouse:datadog",
+      "Greenhouse:stripe"
+    ],
+    "errors": [
+      "Lever failed: Lever sources were not configured."
+    ]
+  }
+}

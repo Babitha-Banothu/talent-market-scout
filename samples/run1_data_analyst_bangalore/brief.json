@@ -1,0 +1,41 @@
+{
+  "summary": "Mock sample: 12 matching postings were available from the configured public board fixtures. The evidence is limited and reflects configured board coverage, not the full Bangalore market.",
+  "insights": [
+    {
+      "statement": "The mock evidence contains 12 unique relevant postings.",
+      "confidence": "Medium",
+      "n_postings": 12,
+      "evidence_basis": "Mock deduplicated fixture postings."
+    },
+    {
+      "statement": "SQL was observed in 10 of the 12 mock postings.",
+      "confidence": "Medium",
+      "n_postings": 10,
+      "evidence_basis": "Mock deterministic skill extraction."
+    }
+  ],
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": {
+      "low": null,
+      "high": null,
+      "currency": "Not disclosed",
+      "period": "annual"
+    },
+    "lead_skills": ["SQL", "Python", "Excel", "Tableau"]
+  },
+  "outlook": {
+    "rating": "Competitive",
+    "reason": "Several mock postings are available, but the sample is too small for a comprehensive market conclusion."
+  },
+  "run_notes": {
+    "questions_asked": [],
+    "answers_given": [],
+    "postings_analysed": 12,
+    "retries": 0,
+    "assumptions": [
+      "This is mock data, not a live sourced market snapshot.",
+      "Coverage is limited to configured public employer boards."
+    ]
+  }
+}
