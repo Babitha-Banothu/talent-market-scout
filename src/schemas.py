@@ -1,7 +1,7 @@
 
 from datetime import date
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import (
     BaseModel,
@@ -198,9 +198,28 @@ class MarketMetrics(BaseModel):
     top_skills: dict[str, int] = Field(default_factory=dict)
 
 
+class SearchDiagnostics(BaseModel):
+    raw_records_fetched: Optional[int] = None
+    rejected_by_title: Optional[int] = None
+    rejected_by_location: Optional[int] = None
+    rejected_by_date: Optional[int] = None
+    rejected_for_other_reasons: Optional[int] = None
+    duplicate_records: Optional[int] = None
+    undated_records_retained: Optional[int] = None
+    unique_matching_postings: Optional[int] = None
+    relevant_postings: Optional[int] = None
+    sources_searched: Optional[list[str]] = None
+    sources_succeeded: Optional[list[str]] = None
+    sources_failed: Optional[list[str]] = None
+
+
 class MarketBrief(BaseModel):
     summary: str
     insights: list[Insight]
     recommendations: Recommendations
     outlook: HiringOutlook
     run_notes: RunNotes
+    search_request: dict[str, Any] = Field(default_factory=dict)
+    metrics: Optional[MarketMetrics] = None
+    postings: list[Posting] = Field(default_factory=list)
+    search_diagnostics: Optional[SearchDiagnostics] = None

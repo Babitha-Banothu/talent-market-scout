@@ -7,6 +7,7 @@ from src import llm, tools
 from src.nodes import brief as brief_module
 from src.schemas import (
     HiringOutlookRating,
+    HiringRequest,
     MarketBrief,
     MarketMetrics,
     Posting,
@@ -268,3 +269,108 @@ def test_markdown_contains_required_sections():
     assert "## Evidence-backed insights" in markdown
     assert "## Hiring outlook" in markdown
     assert "## Run notes" in markdown
+    assert "Raw records fetched:** Not available" in markdown
+
+
+def test_markdown_report_contains_actual_request_metrics_and_posting_listings():
+    posting = Posting(
+        id="job-1",
+        title="Data Analyst II",
+        company="Acme",
+        location="Bengaluru, India",
+        created="2026-12-01",
+        description="Python and SQL",
+        url="https://jobs.example.test/1",
+        source="Greenhouse",
+    )
+    brief = brief_module._fallback_brief({
+        "raw_request": "Entry-level Data Analyst in Bangalore, India",
+        "request": HiringRequest(
+            role="Data Analyst",
+            location="Bangalore, India",
+            seniority="entry_level",
+            country_code="IN",
+        ),
+        "max_days_old": 15,
+        "postings": [posting],
+        "unique_count": 1,
+        "relevant_count": 1,
+        "raw_fetched": 8,
+        "sources_searched": ["Greenhouse:board"],
+        "search_diagnostics": [{
+            "raw_records_fetched": 8,
+            "rejected_by_title": 3,
+            "rejected_by_location": 2,
+            "rejected_by_date": 1,
+            "rejected_for_other_reasons": 1,
+            "unique_matching_postings": 1,
+            "sources_succeeded": ["Greenhouse:board"],
+        }],
+        "metrics": MarketMetrics(
+            n_postings=1,
+            n_relevant=1,
+            salary_median=95000,
+            salary_p25=90000,
+            salary_p75=100000,
+            salary_currency="INR",
+            n_salary_postings=1,
+            n_salary_disclosed=1,
+            top_skills={"Python": 1, "SQL": 1},
+        ),
+        "retry_count": 0,
+    })
+
+    markdown = brief_module.render_markdown(brief)
+    report_json = brief.model_dump(mode="json")
+
+    assert "Bangalore, India" in markdown
+    assert "Posted within:** 15 days" in markdown
+    assert "Raw records fetched:** 8" in markdown
+    assert "Python: observed in 1 postings" in markdown
+    assert "**Data Analyst II** — Acme; Bengaluru, India; 2026-12-01; Greenhouse." in markdown
+    assert "[Apply](https://jobs.example.test/1)" in markdown
+    assert report_json["postings"][0]["id"] == "job-1"
+    assert report_json["metrics"]["salary_median"] == 95000
+    assert report_json["search_diagnostics"]["rejected_by_title"] == 3
+
+
+def test_normal_brief_generation_preserves_workflow_diagnostics(monkeypatch):
+    posting = Posting(
+        id="job-1",
+        title="Data Analyst",
+        company="Acme",
+        location="Austin",
+    )
+    state = {
+        "postings": [posting],
+        "unique_count": 1,
+        "relevant_count": 1,
+        "raw_fetched": 4,
+        "search_diagnostics": [{
+            "raw_records_fetched": 4,
+            "rejected_by_title": 2,
+            "unique_matching_postings": 1,
+            "relevant_postings": 1,
+            "sources_succeeded": ["Greenhouse:board"],
+        }],
+        "metrics": MarketMetrics(n_postings=1, n_relevant=1),
+    }
+    generated_brief = brief_module._fallback_brief({"postings": [posting]})
+    generated_brief = generated_brief.model_copy(update={"search_diagnostics": None})
+
+    class StructuredBrief:
+        def invoke(self, messages):
+            return generated_brief
+
+    class Model:
+        def with_structured_output(self, schema, method):
+            return StructuredBrief()
+
+    monkeypatch.setattr(brief_module, "get_llm", lambda: Model())
+
+    result = brief_module.brief_node(state)["brief"]
+
+    assert result.search_diagnostics is not None
+    assert result.search_diagnostics.raw_records_fetched == 4
+    assert result.search_diagnostics.rejected_by_title == 2
+    assert result.search_diagnostics.unique_matching_postings == 1

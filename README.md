@@ -20,8 +20,10 @@ START -> intake -> ambiguity -> clarify (optional, resumes through ambiguity) ->
 - `analyse` batches postings, merges skill counts, and calculates supported market metrics.
 - `brief` generates a Pydantic-validated JSON brief and readable Markdown, with deterministic fallback output.
 - Run notes preserve raw fetched records, unique and relevant postings, data-source attribution, and API errors.
+- Job titles are matched on their normalized role terms, while location components handle common city aliases (for example Bangalore/Bengaluru) without allowing a country-only match to expand a city search. Search diagnostics report rejection counts and source coverage across title queries and retries; records evaluated by multiple queries may be counted more than once.
+- JSON and Markdown reports include the actual retained postings, request details, analysis metrics, and search diagnostics.
 - **Raw fetched** counts rows received from board feeds before role/location filtering; **unique** counts normalized posting IDs after de-duplication; **relevant** counts unique postings that pass the configured search filters. Zero relevant results describe these configured sources and filters only, not overall market demand.
-- `max_days_old` is applied only when a source supplies a parseable creation/opening date. `updated_at` is not treated as a posting date, and records with unknown dates are retained.
+- `max_days_old` is applied when a source supplies a parseable creation/opening date; dates in the future are rejected. `updated_at` is not treated as a posting date, and records with unknown dates are retained and counted separately in diagnostics.
 - Remote preferences filter only explicit source workplace labels or an unambiguous remote location label. Unknown workplace types are retained; neither source provides sufficiently complete remote metadata for comprehensive filtering.
 
 ## Installation
@@ -60,6 +62,14 @@ python cli.py "Engineer in Texas" --output output/talent_brief
 ```
 
 For an ambiguous request, the CLI prints the clarification questions and resumes with the user's answers.
+
+Run the Streamlit dashboard from the project root:
+
+```bash
+python3.11 -m streamlit run app.py
+```
+
+The dashboard uses the same LangGraph workflow and resumes backend clarification interrupts on the same thread. It reads `GOOGLE_API_KEY` and source-board configuration from the local environment or `.env` file; it does not display credential values.
 
 Run tests:
 

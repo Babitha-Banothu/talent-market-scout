@@ -130,8 +130,121 @@ def test_search_stats_count_source_rows_before_role_and_location_filters(monkeyp
     assert results[0]["id"] == "greenhouse:board:match"
     assert tools.get_search_stats() == {
         "raw_fetched": 4,
+        "rejected_by_title": 2,
+        "rejected_by_location": 1,
+        "rejected_by_date": 0,
+        "rejected_for_other_reasons": 0,
+        "duplicate_records": 0,
+        "undated_records_retained": 1,
+        "unique_matching_postings": 1,
         "sources_searched": ["Greenhouse:board", "Lever:lever-board"],
+        "sources_succeeded": ["Greenhouse:board", "Lever:lever-board"],
+        "sources_failed": [],
     }
+
+
+def test_location_matching_handles_city_aliases_and_separate_country_components(monkeypatch):
+    monkeypatch.setattr(tools, "GREENHOUSE_BOARDS", ["board"])
+    monkeypatch.setattr(tools, "LEVER_SITES", ["lever-board"])
+    monkeypatch.setattr(tools, "fetch_greenhouse_jobs", lambda board: [
+        {
+            "id": "alias-city",
+            "title": "Data Analyst",
+            "location": {"name": "Bengaluru, Karnataka"},
+        },
+        {
+            "id": "country-only",
+            "title": "Data Analyst",
+            "location": {"name": "India"},
+        },
+        {
+            "id": "other-city",
+            "title": "Data Analyst",
+            "location": {"name": "Hyderabad, India"},
+        },
+        {
+            "id": "wrong-country",
+            "title": "Data Analyst",
+            "location": {"name": "Bengaluru, United States"},
+        },
+    ])
+    monkeypatch.setattr(tools, "fetch_lever_jobs", lambda site: [])
+
+    results = tools.search_jobs.invoke({
+        "role": "Data Analyst",
+        "location": "Bangalore, India",
+    })
+
+    assert [posting["id"] for posting in results] == [
+        "greenhouse:board:alias-city",
+    ]
+    assert tools.get_search_stats()["rejected_by_location"] == 3
+
+
+def test_title_matching_supports_adjacent_variants_without_matching_other_roles(monkeypatch):
+    monkeypatch.setattr(tools, "GREENHOUSE_BOARDS", ["board"])
+    monkeypatch.setattr(tools, "LEVER_SITES", ["lever-board"])
+    monkeypatch.setattr(tools, "fetch_greenhouse_jobs", lambda board: [
+        {
+            "id": "variant",
+            "title": "Business Data Analyst II",
+            "location": {"name": "Bangalore"},
+        },
+        {
+            "id": "unrelated",
+            "title": "Product Analyst",
+            "location": {"name": "Bangalore"},
+        },
+        {
+            "id": "senior",
+            "title": "Senior Data Analyst",
+            "location": {"name": "Bangalore"},
+        },
+    ])
+    monkeypatch.setattr(tools, "fetch_lever_jobs", lambda site: [])
+
+    results = tools.search_jobs.invoke({
+        "role": "Data Analyst Associate",
+        "location": "Bangalore",
+        "seniority": "entry_level",
+    })
+
+    assert [posting["id"] for posting in results] == [
+        "greenhouse:board:variant",
+    ]
+    assert tools.get_search_stats()["rejected_by_title"] == 2
+
+
+def test_search_diagnostics_count_each_rejection_category_and_source_status(monkeypatch):
+    from datetime import date, timedelta
+
+    monkeypatch.setattr(tools, "GREENHOUSE_BOARDS", ["board"])
+    monkeypatch.setattr(tools, "LEVER_SITES", [])
+    monkeypatch.setattr(tools, "fetch_greenhouse_jobs", lambda board: [
+        {"id": "valid", "title": "Data Analyst", "location": {"name": "Austin"}, "created_at": date.today().isoformat()},
+        {"id": "wrong-title", "title": "Product Designer", "location": {"name": "Austin"}},
+        {"id": "wrong-location", "title": "Data Analyst", "location": {"name": "Toronto"}},
+        {"id": "old", "title": "Data Analyst", "location": {"name": "Austin"}, "created_at": (date.today() - timedelta(days=31)).isoformat()},
+        {"id": "wrong-workplace", "title": "Data Analyst", "location": {"name": "Austin"}, "workplace_type": "onsite"},
+    ])
+
+    results = tools.search_jobs.invoke({
+        "role": "Data Analyst",
+        "location": "Austin",
+        "max_days_old": 30,
+        "remote_preference": "remote",
+    })
+    diagnostics = tools.get_search_stats()
+
+    assert len(results) == 1
+    assert diagnostics["raw_fetched"] == 5
+    assert diagnostics["rejected_by_title"] == 1
+    assert diagnostics["rejected_by_location"] == 1
+    assert diagnostics["rejected_by_date"] == 1
+    assert diagnostics["rejected_for_other_reasons"] == 1
+    assert diagnostics["unique_matching_postings"] == 1
+    assert diagnostics["sources_succeeded"] == ["Greenhouse:board"]
+    assert diagnostics["sources_failed"] == ["Lever (not configured)"]
 
 
 def test_invalid_lever_board_404_raises_unavailable_error(monkeypatch):

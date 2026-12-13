@@ -50,3 +50,18 @@ def test_plan_node_explicit_country_code():
     result = plan_node(state)
 
     assert result["search_plan"].country_code == "US"
+
+
+def test_plan_node_uses_requested_posting_window():
+    state = {
+        "request": HiringRequest(
+            role="Software Engineer",
+            location="Austin, Texas",
+            country_code="US",
+        ),
+        "max_days_old": 7,
+    }
+
+    result = plan_node(state)
+
+    assert result["search_plan"].max_days_old == 7

@@ -114,10 +114,22 @@ def broaden_node(state: ScoutState) -> dict:
         variant for variant in variants if variant.casefold() not in prior_variants
     ))
     if len(variants) < 3:
-        variants.extend(
-            f"{request_role} Search Variant {retry_count + 1}-{index}"
-            for index in range(3 - len(variants))
+        useful_variants = (
+            f"{request_role} Specialist",
+            f"{request_role} Associate",
+            f"{request_role} Consultant",
+            f"Junior {request_role}",
+            f"Graduate {request_role}",
+            " ".join(reversed(request_role.split())),
         )
+        for variant in useful_variants:
+            if variant.casefold() in prior_variants or variant.casefold() in {
+                item.casefold() for item in variants
+            }:
+                continue
+            variants.append(variant)
+            if len(variants) == 3:
+                break
     broadened = SearchPlan(
         title_variants=variants,
         location=plan.location,

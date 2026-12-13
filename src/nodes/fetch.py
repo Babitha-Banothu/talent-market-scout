@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 import json
 
 from src.llm import execute_tool_calls, get_llm
-from src.schemas import Posting
+from src.schemas import Posting, SearchDiagnostics
 from src.state import ScoutState
 from src.tools import search_jobs
 
@@ -49,6 +49,18 @@ def fetch_node(state: ScoutState) -> dict:
     raw_results = []
     raw_fetched = 0
     sources_searched = set()
+    diagnostics = {
+        "raw_records_fetched": None,
+        "rejected_by_title": None,
+        "rejected_by_location": None,
+        "rejected_by_date": None,
+        "rejected_for_other_reasons": None,
+        "duplicate_records": None,
+        "undated_records_retained": None,
+        "sources_searched": set(),
+        "sources_succeeded": set(),
+        "sources_failed": set(),
+    }
 
     def record_error(message: str) -> None:
         if message not in reported_errors:
@@ -71,6 +83,7 @@ def fetch_node(state: ScoutState) -> dict:
         "location": search_plan.location,
         "max_days_old": search_plan.max_days_old,
         "remote_preference": request.remote_pref.value if request else "any",
+        "seniority": request.seniority.value if request else "unspecified",
     }
     executed_queries = {}
 
@@ -101,6 +114,24 @@ def fetch_node(state: ScoutState) -> dict:
                 if isinstance(result, dict):
                     raw_fetched += int(result.get("raw_fetched", 0) or 0)
                     sources_searched.update(result.get("sources_searched", []))
+                    tool_diagnostics = result.get("diagnostics")
+                    if isinstance(tool_diagnostics, dict):
+                        diagnostic_fields = {
+                            "raw_fetched": "raw_records_fetched",
+                            "rejected_by_title": "rejected_by_title",
+                            "rejected_by_location": "rejected_by_location",
+                            "rejected_by_date": "rejected_by_date",
+                            "rejected_for_other_reasons": "rejected_for_other_reasons",
+                            "duplicate_records": "duplicate_records",
+                            "undated_records_retained": "undated_records_retained",
+                        }
+                        for source_field, target_field in diagnostic_fields.items():
+                            value = tool_diagnostics.get(source_field)
+                            if value is not None:
+                                current = diagnostics[target_field]
+                                diagnostics[target_field] = (current or 0) + int(value)
+                        for field in ("sources_searched", "sources_succeeded", "sources_failed"):
+                            diagnostics[field].update(tool_diagnostics.get(field) or [])
                     if result.get("error"):
                         record_error(str(result["error"]))
                     for item in result.get("source_errors", []):
@@ -115,9 +146,17 @@ def fetch_node(state: ScoutState) -> dict:
     except Exception as exc:
         record_error(f"Gemini search workflow failed: {exc}")
 
+    duplicate_count = 0
+    before_count = len(all_postings)
     for job in raw_results:
         job_id = job.get("id")
-        if not job_id or str(job_id) in seen_ids:
+        if not job_id:
+            diagnostics["rejected_for_other_reasons"] = (
+                diagnostics["rejected_for_other_reasons"] or 0
+            ) + 1
+            continue
+        if str(job_id) in seen_ids:
+            duplicate_count += 1
             continue
 
         created = _posting_date(job.get("created"))
@@ -141,15 +180,55 @@ def fetch_node(state: ScoutState) -> dict:
         seen_ids.add(str(job_id))
         all_postings.append(posting)
 
+    diagnostics["duplicate_records"] = (
+        (diagnostics["duplicate_records"] or 0) + duplicate_count
+        if diagnostics["duplicate_records"] is not None or duplicate_count
+        else None
+    )
+    delta_postings = len(all_postings) - before_count
+    has_diagnostic_data = any(
+        value is not None
+        for field, value in diagnostics.items()
+        if field not in {"sources_searched", "sources_succeeded", "sources_failed"}
+    ) or any(
+        diagnostics[field]
+        for field in ("sources_searched", "sources_succeeded", "sources_failed")
+    )
+    search_diagnostics = SearchDiagnostics(
+        raw_records_fetched=diagnostics["raw_records_fetched"],
+        rejected_by_title=diagnostics["rejected_by_title"],
+        rejected_by_location=diagnostics["rejected_by_location"],
+        rejected_by_date=diagnostics["rejected_by_date"],
+        rejected_for_other_reasons=diagnostics["rejected_for_other_reasons"],
+        duplicate_records=diagnostics["duplicate_records"],
+        undated_records_retained=diagnostics["undated_records_retained"],
+        unique_matching_postings=delta_postings if has_diagnostic_data else None,
+        relevant_postings=delta_postings if has_diagnostic_data else None,
+        sources_searched=sorted(diagnostics["sources_searched"]) or None,
+        sources_succeeded=sorted(diagnostics["sources_succeeded"]) or None,
+        sources_failed=sorted(diagnostics["sources_failed"]) or None,
+    ) if has_diagnostic_data else None
+
     return {
         "postings": all_postings,
         "raw_fetched": raw_fetched,
         "sources_searched": sorted(sources_searched),
+        "search_diagnostics": [search_diagnostics] if search_diagnostics else [],
         "unique_count": len(all_postings),
         "relevant_count": len(all_postings),
         "errors": errors,
         "run_notes": [
             f"Fetched {len(raw_results)} raw records and retained {len(all_postings)} unique postings.",
             "Sources: " + (", ".join(sorted({str(job.get("source")) for job in raw_results if job.get("source")})) or "not reported by source"),
+            *(
+                [
+                    "Search diagnostics: "
+                    f"{search_diagnostics.rejected_by_title if search_diagnostics.rejected_by_title is not None else 'Not available'} rejected by title, "
+                    f"{search_diagnostics.rejected_by_location if search_diagnostics.rejected_by_location is not None else 'Not available'} by location, "
+                    f"{search_diagnostics.rejected_by_date if search_diagnostics.rejected_by_date is not None else 'Not available'} by date, and "
+                    f"{search_diagnostics.rejected_for_other_reasons if search_diagnostics.rejected_for_other_reasons is not None else 'Not available'} for other reasons."
+                ]
+                if search_diagnostics else []
+            ),
         ],
     }

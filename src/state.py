@@ -11,6 +11,7 @@ from src.schemas import (
     BatchResult,
     MarketMetrics,
     MarketBrief,
+    SearchDiagnostics,
 )
 
 
@@ -27,11 +28,13 @@ class ScoutState(TypedDict, total=False):
     # 3. Search planning
     search_plan: Optional[SearchPlan]
     plan_approved: bool
+    max_days_old: int
 
     # 4. Job collection
     postings: list[Posting]
     raw_fetched: Annotated[int, operator.add]
     sources_searched: Annotated[list[str], operator.add]
+    search_diagnostics: Annotated[list[SearchDiagnostics], operator.add]
     unique_count: int
     relevant_count: int
     retry_count: int

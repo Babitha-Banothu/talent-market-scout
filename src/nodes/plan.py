@@ -44,6 +44,7 @@ def plan_node(state: ScoutState) -> dict:
         }
 
     role = request.role.strip()
+    max_days_old = state.get("max_days_old", 30)
     if request.seniority in {Seniority.ENTRY_LEVEL, Seniority.JUNIOR}:
         title_variants = [role, f"Junior {role}", f"Entry Level {role}"]
     elif request.seniority == Seniority.INTERN:
@@ -62,11 +63,11 @@ def plan_node(state: ScoutState) -> dict:
         title_variants=title_variants,
         location=location,
         country_code=country_code,
-        max_days_old=30,
+        max_days_old=max_days_old,
         target_postings=100,
         notes=[
             "Search exact role title and common entry-level variations.",
-            "Prioritise postings published within the last 30 days.",
+            f"Include dated postings no older than {max_days_old} days; retain postings with no reliable posting date.",
         ],
     )
 

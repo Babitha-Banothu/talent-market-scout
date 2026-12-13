@@ -28,6 +28,10 @@ class SearchJobsCall(BaseModel):
     max_results: int = Field(default=50, ge=1, le=1000)
     max_days_old: int = Field(default=30, ge=1, le=365)
     remote_preference: Literal["remote", "hybrid", "onsite", "any"] = "any"
+    seniority: Literal[
+        "intern", "entry_level", "junior", "mid_level",
+        "senior", "lead", "unspecified",
+    ] = "unspecified"
 
     @field_validator("role", "location")
     @classmethod
@@ -116,7 +120,23 @@ def execute_tool_calls(
                         raise ValueError("Role is not an allowed title variant in the active search plan.")
                 key = _query_key(validated)
                 if key in seen_calls:
-                    result = {**seen_calls[key], "raw_fetched": 0}
+                    result = {
+                        **seen_calls[key],
+                        "raw_fetched": 0,
+                        "diagnostics": {
+                            "raw_fetched": 0,
+                            "rejected_by_title": 0,
+                            "rejected_by_location": 0,
+                            "rejected_by_date": 0,
+                            "rejected_for_other_reasons": 0,
+                            "duplicate_records": 0,
+                            "undated_records_retained": 0,
+                            "unique_matching_postings": 0,
+                            "sources_searched": [],
+                            "sources_succeeded": [],
+                            "sources_failed": [],
+                        },
+                    }
                 elif executions >= execution_limit:
                     result = {
                         "error": "Maximum of two search_jobs executions per model turn reached.",
@@ -138,6 +158,7 @@ def execute_tool_calls(
                                 else len(output) if isinstance(output, list) else 0
                             ),
                             "sources_searched": stats["sources_searched"] if stats is not None else [],
+                            "diagnostics": stats,
                         }
                     except Exception as exc:
                         stats = get_search_stats()
@@ -146,6 +167,7 @@ def execute_tool_calls(
                             "source_errors": getattr(exc, "source_errors", []),
                             "raw_fetched": stats["raw_fetched"] if stats is not None else 0,
                             "sources_searched": stats["sources_searched"] if stats is not None else [],
+                            "diagnostics": stats,
                         }
                     seen_calls[key] = result
             except Exception as exc:
@@ -154,6 +176,7 @@ def execute_tool_calls(
                     "source_errors": [],
                     "raw_fetched": 0,
                     "sources_searched": [],
+                    "diagnostics": None,
                 }
 
         tool_messages.append(ToolMessage(

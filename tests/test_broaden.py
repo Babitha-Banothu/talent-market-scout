@@ -70,3 +70,34 @@ def test_broaden_node_refuses_a_third_retry():
     result = broaden_node({"retry_count": 2})
     assert "search_plan" not in result
     assert "Maximum search retries reached" in result["run_notes"][0]
+
+
+def test_broadening_uses_searchable_role_variations_not_placeholder_terms():
+    request = HiringRequest(
+        role="Analyst",
+        location="Austin",
+        country_code="US",
+    )
+    initial = SearchPlan(
+        title_variants=["Analyst", "Analyst Associate", "Analyst Specialist"],
+        location="Austin",
+        country_code="US",
+    )
+    first = broaden_node({
+        "request": request,
+        "search_plan": initial,
+        "retry_count": 0,
+    })
+    second = broaden_node({
+        "request": request,
+        "search_plan": first["search_plan"],
+        "retry_count": 1,
+        "broadened_variants": first["broadened_variants"],
+    })
+
+    all_variants = (
+        first["search_plan"].title_variants
+        + second["search_plan"].title_variants
+    )
+    assert len(set(all_variants)) == len(all_variants)
+    assert not any("search variant" in variant.casefold() for variant in all_variants)

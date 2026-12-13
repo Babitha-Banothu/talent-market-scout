@@ -12,6 +12,7 @@ from src.schemas import (
     MarketBrief,
     Recommendations,
     RunNotes,
+    SearchDiagnostics,
     SalaryBand,
 )
 from src.state import ScoutState
@@ -82,6 +83,67 @@ def _fallback_brief(state: ScoutState) -> MarketBrief:
         if isinstance(values, list):
             answers.extend(str(value) for value in values)
 
+    diagnostic_entries = state.get("search_diagnostics") or []
+    diagnostic_totals = {
+        "raw_records_fetched": None,
+        "rejected_by_title": None,
+        "rejected_by_location": None,
+        "rejected_by_date": None,
+        "rejected_for_other_reasons": None,
+        "duplicate_records": None,
+        "undated_records_retained": None,
+    }
+    sources_searched = set(state.get("sources_searched") or [])
+    sources_succeeded = set()
+    sources_failed = set()
+    for entry in diagnostic_entries:
+        if entry is None:
+            continue
+        values = entry.model_dump() if isinstance(entry, SearchDiagnostics) else entry
+        if not isinstance(values, dict):
+            continue
+        for field in diagnostic_totals:
+            value = values.get(field)
+            if value is not None:
+                diagnostic_totals[field] = (
+                    diagnostic_totals[field] or 0
+                ) + int(value)
+        sources_searched.update(values.get("sources_searched") or [])
+        sources_succeeded.update(values.get("sources_succeeded") or [])
+        sources_failed.update(values.get("sources_failed") or [])
+
+    if "raw_fetched" in state:
+        diagnostic_totals["raw_records_fetched"] = state["raw_fetched"]
+    diagnostics_available = bool(diagnostic_entries) or any(
+        field in state for field in ("raw_fetched", "sources_searched")
+    )
+    diagnostics = SearchDiagnostics(
+        **diagnostic_totals,
+        unique_matching_postings=(
+            state["unique_count"] if "unique_count" in state
+            else n if "postings" in state
+            else None
+        ),
+        relevant_postings=(
+            state["relevant_count"] if "relevant_count" in state
+            else n if "postings" in state
+            else None
+        ),
+        sources_searched=sorted(sources_searched) if sources_searched or "sources_searched" in state else None,
+        sources_succeeded=sorted(sources_succeeded) if sources_succeeded else None,
+        sources_failed=sorted(sources_failed) if sources_failed else None,
+    ) if diagnostics_available else None
+    search_plan = state.get("search_plan")
+    search_request = {
+        "raw_request": state.get("raw_request", ""),
+        "role": request.role if request else None,
+        "location": request.location if request else None,
+        "seniority": request.seniority.value if request else None,
+        "remote_preference": request.remote_pref.value if request else None,
+        "country_code": request.country_code if request else None,
+        "posted_within_days": search_plan.max_days_old if search_plan else state.get("max_days_old", 30),
+    }
+
     return MarketBrief(
         summary=summary,
         insights=insights,
@@ -109,6 +171,10 @@ def _fallback_brief(state: ScoutState) -> MarketBrief:
             }),
             errors=list(state.get("errors", [])),
         ),
+        search_request=search_request,
+        metrics=metrics,
+        postings=postings,
+        search_diagnostics=diagnostics,
     )
 
 
@@ -126,14 +192,116 @@ def render_markdown(brief: MarketBrief) -> str:
     questions = "\n".join(f"- {item}" for item in brief.run_notes.questions_asked) or "- None"
     answers = "\n".join(f"- {item}" for item in brief.run_notes.answers_given) or "- None"
     assumptions = "\n".join(f"- {item}" for item in brief.run_notes.assumptions) or "- None"
+    request = getattr(brief, "search_request", None) or {}
+    metrics = brief.metrics
+    diagnostics = getattr(brief, "search_diagnostics", None)
+    if isinstance(diagnostics, dict):
+        diagnostics = SearchDiagnostics.model_validate(diagnostics)
+    diagnostics = diagnostics or SearchDiagnostics()
+    diagnostics_available = getattr(brief, "search_diagnostics", None) is not None
+
+    def diagnostic_value(field: str) -> str:
+        value = getattr(diagnostics, field, None) if diagnostics_available else None
+        return f"{value:,}" if isinstance(value, int) else "Not available"
+    request_lines = [
+        f"- **Role:** {request.get('role') or 'Not specified'}",
+        f"- **Location:** {request.get('location') or 'Not specified'}",
+        f"- **Experience:** {request.get('seniority') or 'Not specified'}",
+        f"- **Workplace:** {request.get('remote_preference') or 'Any'}",
+        f"- **Country code:** {request.get('country_code') or 'Not specified'}",
+        f"- **Posted within:** {request.get('posted_within_days', 'Not specified')} days",
+        f"- **Original request:** {request.get('raw_request') or 'Not recorded'}",
+    ]
+
+    if metrics and metrics.salary_median is not None:
+        salary_statistics = (
+            f"- **Median annual salary:** {metrics.salary_currency} {metrics.salary_median:,.2f}\n"
+            f"- **25th-75th percentile:** "
+            f"{metrics.salary_currency} {metrics.salary_p25:,.2f} - "
+            f"{metrics.salary_currency} {metrics.salary_p75:,.2f}\n"
+            f"- **Compatible salary postings:** {metrics.n_salary_postings}\n"
+            f"- **Salary disclosures:** {metrics.n_salary_disclosed}"
+        )
+    else:
+        disclosed = metrics.n_salary_disclosed if metrics else 0
+        salary_statistics = (
+            f"- **Salary statistics:** Not available\n"
+            f"- **Salary disclosures:** {disclosed}"
+        )
+
+    required_skills = (
+        "\n".join(
+            f"- {skill}: observed in {count} postings"
+            for skill, count in metrics.top_skills.items()
+        )
+        if metrics and metrics.top_skills
+        else "- No commonly required skills were identified."
+    )
+    successful_sources = ", ".join(diagnostics.sources_succeeded or []) or "Not available"
+    failed_sources = ", ".join(diagnostics.sources_failed or []) or "Not available"
+    searched_sources = ", ".join(diagnostics.sources_searched or []) or "Not available"
+    metric_coverage = (
+        f"- **Dated matching postings:** {metrics.n_dated}\n"
+        f"- **Dated postings from the last 14 days:** {metrics.pct_recent_14d}%\n"
+        f"- **Dated postings from the last 30 days:** {metrics.pct_recent_30d}%\n"
+        f"- **Top employers in collected postings:** "
+        + (
+            ", ".join(
+                f"{name} ({count})"
+                for name, count in metrics.top_employers.items()
+            )
+            if metrics.top_employers else "Not reported"
+        )
+    ) if metrics else "- Market metrics were not available."
+    listing_lines = []
+    for posting in brief.postings:
+        application = f" [Apply]({posting.url})" if posting.url else " Application URL not provided."
+        posted = posting.created.isoformat() if posting.created else "Date not reported"
+        listing_lines.append(
+            f"- **{posting.title}** — {posting.company}; {posting.location}; "
+            f"{posted}; {posting.source or 'Source not reported'}.{application}"
+        )
+    listings = "\n".join(listing_lines) or (
+        "No matching postings were retained from the configured sources."
+    )
+    errors = (
+        "\n".join(f"- {error}" for error in brief.run_notes.errors)
+        if brief.run_notes.errors
+        else "- None"
+    )
 
     return f"""# Talent Market Brief
 
-## Summary
+## Search request details
+{chr(10).join(request_lines)}
+
+## Summary — market snapshot
 {brief.summary}
+
+## Total postings and source coverage
+- **Raw records fetched:** {diagnostic_value('raw_records_fetched')}
+- **Rejected by title:** {diagnostic_value('rejected_by_title')}
+- **Rejected by location:** {diagnostic_value('rejected_by_location')}
+- **Rejected by date:** {diagnostic_value('rejected_by_date')}
+- **Rejected for other reasons:** {diagnostic_value('rejected_for_other_reasons')}
+- **Duplicate records:** {diagnostic_value('duplicate_records')}
+- **Undated records retained:** {diagnostic_value('undated_records_retained')}
+- **Unique postings:** {diagnostic_value('unique_matching_postings')}
+- **Relevant postings:** {diagnostic_value('relevant_postings')}
+- **Relevant postings:** {brief.run_notes.relevant_postings}
+- **Sources searched:** {searched_sources}
+- **Sources succeeded:** {successful_sources}
+- **Sources failed or not configured:** {failed_sources}
+{metric_coverage}
 
 ## Evidence-backed insights
 {insights}
+
+## Salary statistics
+{salary_statistics}
+
+## Required skills
+{required_skills}
 
 ## Recommendations
 - **Suggested job title:** {brief.recommendations.job_title}
@@ -143,6 +311,9 @@ def render_markdown(brief: MarketBrief) -> str:
 ## Hiring outlook
 **{brief.outlook.rating.value}** — {brief.outlook.reason}
 
+## Matching job listings
+{listings}
+
 ## Run notes
 - **Postings analysed:** {brief.run_notes.postings_analysed}
 - **Raw records fetched:** {brief.run_notes.raw_records_fetched}
@@ -150,7 +321,6 @@ def render_markdown(brief: MarketBrief) -> str:
 - **Relevant postings:** {brief.run_notes.relevant_postings}
 - **Retries:** {brief.run_notes.retries}
 - **Data sources:** {', '.join(brief.run_notes.data_sources) or 'Not reported'}
-- **Errors:** {'; '.join(brief.run_notes.errors) or 'None'}
 
 ### Clarification questions
 {questions}
@@ -160,6 +330,9 @@ def render_markdown(brief: MarketBrief) -> str:
 
 ### Assumptions
 {assumptions}
+
+### Limitations and source errors
+{errors}
 """
 
 
@@ -194,6 +367,10 @@ def brief_node(state: ScoutState) -> dict:
             "recommendations": recommendations,
             "outlook": fallback.outlook,
             "run_notes": fallback.run_notes,
+            "search_request": fallback.search_request,
+            "metrics": fallback.metrics,
+            "postings": fallback.postings,
+            "search_diagnostics": fallback.search_diagnostics,
         })
     except Exception:
         brief = fallback
